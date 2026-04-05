@@ -1,0 +1,36 @@
+[package]
+name = "elefant_burn"
+version = "0.1.0"
+edition = "2024"
+description = "Burn RS inference for Elefant policy transformer"
+
+[dependencies]
+# Burn ML framework with GPU support
+burn = { workspace = true, features = ["wgpu", "autodiff", "fusion", "ndarray"] }
+burn-import = { workspace = true }
+
+# Tokenization
+tokenizers = { workspace = true }
+
+# Serialization
+safetensors = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+
+# CLI
+clap = { version = "4", features = ["derive"] }
+
+# HuggingFace Hub downloads
+hf-hub = { version = "0.5", default-features = false, features = ["ureq"] }
+
+# Error handling
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+
+# Numeric types
+half = { workspace = true }
+
+[dev-dependencies]
+approx = "0.5"
+regex = "1"

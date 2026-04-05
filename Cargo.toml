@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "elefant_rust",
+    "elefant_burn",
+]
+
+[workspace.dependencies]
+# Burn ML framework (latest stable: 0.20.1)
+burn = { version = "0.20", default-features = false }
+burn-import = { version = "0.20.1", default-features = false, features = ["pytorch"] }
+
+# Tokenization
+tokenizers = "0.22"
+
+# Serialization
+safetensors = "0.5"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml = "0.9"
+
+# Error handling
+anyhow = "1.0"
+thiserror = "2.0"
+
+# Numeric types
+half = { version = "2.4", features = ["bytemuck"] }
