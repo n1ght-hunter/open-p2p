@@ -24,7 +24,7 @@ pub struct SelfAttentionConfig {
     #[config(default = 10000)]
     pub rope_base: usize,
     /// RMSNorm epsilon
-    #[config(default = 1e-6)]
+    #[config(default = 1e-5)]
     pub rms_norm_eps: f64,
     /// Whether this is causal attention
     #[config(default = true)]
@@ -84,11 +84,13 @@ impl SelfAttentionConfig {
             .with_bias(false)
             .init(device);
 
-        // QK norms
-        let q_norm = RmsNormConfig::new(head_dim)
+        // QK norms — applied over full embed_dim BEFORE reshape to heads
+        // (matches Python: q_norm = RMSNormF32(dim=head_embed_size) where
+        //  head_embed_size = embed_size_per_head * n_q_head = embed_dim)
+        let q_norm = RmsNormConfig::new(self.embed_dim)
             .with_eps(self.rms_norm_eps)
             .init::<B>(device);
-        let k_norm = RmsNormConfig::new(head_dim)
+        let k_norm = RmsNormConfig::new(self.embed_dim)
             .with_eps(self.rms_norm_eps)
             .init::<B>(device);
 
@@ -155,14 +157,14 @@ impl<B: Backend> SelfAttention<B> {
                 ..self.n_q_head * self.head_dim + 2 * kv_embed_dim,
         ]);
 
+        // Apply QK norms BEFORE reshape (matches Python: norm over full embed_dim)
+        let q = self.q_norm.forward(q);
+        let k = self.k_norm.forward(k);
+
         // Reshape for multi-head attention: [batch, seq_len, n_heads, head_dim]
         let q = q.reshape([batch, seq_len, self.n_q_head, self.head_dim]);
         let k = k.reshape([batch, seq_len, self.n_kv_head, self.head_dim]);
         let v = v.reshape([batch, seq_len, self.n_kv_head, self.head_dim]);
-
-        // Apply QK norms (reshape for norm, then back)
-        let q = self.apply_head_norm(&self.q_norm, q);
-        let k = self.apply_head_norm(&self.k_norm, k);
 
         // Apply RoPE
         let q = self.rope.forward(q, input_pos.clone());
@@ -203,15 +205,6 @@ impl<B: Backend> SelfAttention<B> {
         let output = self.c_proj.forward(attn_out);
 
         (output, new_kv)
-    }
-
-    /// Apply RMSNorm to each head independently.
-    fn apply_head_norm(&self, norm: &RmsNorm<B>, x: Tensor<B, 4>) -> Tensor<B, 4> {
-        let [batch, seq_len, n_heads, head_dim] = x.dims();
-        // Reshape to [batch * seq_len * n_heads, head_dim] for norm
-        let x = x.reshape([batch * seq_len * n_heads, head_dim]);
-        let x = norm.forward(x);
-        x.reshape([batch, seq_len, n_heads, head_dim])
     }
 
     /// Repeat KV heads for grouped query attention.
@@ -273,7 +266,7 @@ impl<B: Backend> SelfAttention<B> {
             }
         }
 
-        let mask = Tensor::<B, 2>::from_floats(
+        let mask = Tensor::<B, 1>::from_floats(
             mask_data.as_slice(),
             &device,
         )

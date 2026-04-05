@@ -124,7 +124,7 @@ impl<B: Backend> MBConv<B> {
         // Squeeze-excitation
         if let (Some(reduce), Some(expand)) = (&self.se_reduce, &self.se_expand) {
             let [b, c, _h, _w] = out.dims();
-            let se = out.clone().mean_dim(2).mean_dim(2);
+            let se = out.clone().mean_dim(2).mean_dim(3);
             let se = se.reshape([b, c, 1, 1]);
             let se = silu(reduce.forward(se));
             let se = burn::tensor::activation::sigmoid(expand.forward(se));

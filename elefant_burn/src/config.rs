@@ -27,7 +27,7 @@ impl Default for TransformerConfig {
             n_q_head: 16,
             n_kv_head: 16,
             rope_base: 10000,
-            rms_norm_eps: 1e-6,
+            rms_norm_eps: 1e-5,
         }
     }
 }
@@ -57,7 +57,7 @@ pub struct ActionDecoderConfig {
     pub n_layers: usize,
     /// Embedding dimension
     pub embed_dim: usize,
-    /// Number of action tokens (8: 4 keys + 2 mouse buttons + 2 mouse delta)
+    /// Number of action token positions (9: start token + 8 action outputs)
     pub n_action_tokens: usize,
 }
 
@@ -66,7 +66,7 @@ impl Default for ActionDecoderConfig {
         Self {
             n_layers: 3,
             embed_dim: 2048,
-            n_action_tokens: 8,
+            n_action_tokens: 9,
         }
     }
 }
@@ -197,12 +197,181 @@ impl Default for PolicyTransformerConfig {
     }
 }
 
+// ============================================================================
+// YAML mapping structs — mirrors the project's YAML layout
+// ============================================================================
+
+/// Top-level project YAML file.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProjectYaml {
+    pub shared: SharedYaml,
+    pub policy_model: PolicyModelYaml,
+}
+
+/// `shared:` section of the YAML.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SharedYaml {
+    #[serde(default = "default_n_seq_timesteps")]
+    pub n_seq_timesteps: usize,
+    #[serde(default = "default_frame_size")]
+    pub frame_height: usize,
+    #[serde(default = "default_frame_size")]
+    pub frame_width: usize,
+    #[serde(default)]
+    pub text_tokenizer_config: TextTokenizerYaml,
+    #[serde(default)]
+    pub tokenizer: TokenizerYaml,
+}
+
+fn default_n_seq_timesteps() -> usize { 200 }
+fn default_frame_size() -> usize { 192 }
+
+/// `shared.text_tokenizer_config:` section.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TextTokenizerYaml {
+    #[serde(default = "default_tokenizer_name")]
+    pub text_tokenizer_name: String,
+    /// `[token_size, embed_dim]`
+    #[serde(default = "default_text_embedding_shape")]
+    pub text_embedding_shape: Vec<usize>,
+}
+
+fn default_tokenizer_name() -> String { "gemma".to_string() }
+fn default_text_embedding_shape() -> Vec<usize> { vec![1, 768] }
+
+impl Default for TextTokenizerYaml {
+    fn default() -> Self {
+        Self {
+            text_tokenizer_name: default_tokenizer_name(),
+            text_embedding_shape: default_text_embedding_shape(),
+        }
+    }
+}
+
+/// `shared.tokenizer:` section.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct TokenizerYaml {
+    #[serde(default)]
+    pub conv_tokenizer_config: ConvTokenizerYaml,
+}
+
+/// `shared.tokenizer.conv_tokenizer_config:` section.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConvTokenizerYaml {
+    #[serde(default = "default_one")]
+    pub num_tokens: usize,
+}
+
+fn default_one() -> usize { 1 }
+
+impl Default for ConvTokenizerYaml {
+    fn default() -> Self {
+        Self { num_tokens: 1 }
+    }
+}
+
+/// `policy_model:` section of the YAML.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PolicyModelYaml {
+    pub n_transformer_layers: usize,
+    pub transformer_dim: usize,
+    pub n_q_head: usize,
+    pub n_kv_head: usize,
+    #[serde(default = "default_n_seq_timesteps")]
+    pub n_thinking_tokens: usize,
+    #[serde(default = "default_rope_base")]
+    pub rope_base: usize,
+    #[serde(default = "default_rms_norm_eps")]
+    pub rms_norm_eps: f32,
+    #[serde(default = "default_mask_block_size")]
+    pub mask_block_size: usize,
+    #[serde(default)]
+    pub attention_history_len: Vec<usize>,
+    #[serde(default)]
+    pub n_kv_sink_tokens: usize,
+    #[serde(default)]
+    pub action_decoder: ActionDecoderYaml,
+}
+
+fn default_rope_base() -> usize { 10000 }
+fn default_rms_norm_eps() -> f32 { 1e-5 }
+fn default_mask_block_size() -> usize { 128 }
+
+/// `policy_model.action_decoder:` section.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ActionDecoderYaml {
+    pub embed_dim: Option<usize>,
+}
+
+impl Default for ActionDecoderYaml {
+    fn default() -> Self {
+        Self { embed_dim: None }
+    }
+}
+
+// ============================================================================
+// Conversion from YAML structs to internal config
+// ============================================================================
+
+impl From<ProjectYaml> for PolicyTransformerConfig {
+    fn from(y: ProjectYaml) -> Self {
+        let embed_dim = y.policy_model.transformer_dim;
+        let n_transformer_layers = y.policy_model.n_transformer_layers;
+
+        let attention_history_len = if y.policy_model.attention_history_len.is_empty() {
+            vec![200; n_transformer_layers]
+        } else {
+            y.policy_model.attention_history_len
+        };
+
+        let text_token_size = y.shared.text_tokenizer_config.text_embedding_shape
+            .first().copied().unwrap_or(1);
+        let text_embed_dim = y.shared.text_tokenizer_config.text_embedding_shape
+            .get(1).copied().unwrap_or(768);
+
+        Self {
+            transformer: TransformerConfig {
+                n_transformer_layers,
+                embed_dim,
+                n_q_head: y.policy_model.n_q_head,
+                n_kv_head: y.policy_model.n_kv_head,
+                rope_base: y.policy_model.rope_base,
+                rms_norm_eps: y.policy_model.rms_norm_eps,
+            },
+            action_decoder: ActionDecoderConfig {
+                n_layers: 3,
+                embed_dim: y.policy_model.action_decoder.embed_dim.unwrap_or(embed_dim),
+                n_action_tokens: 9,
+            },
+            conv_tokenizer: ConvTokenizerConfig {
+                num_tokens: y.shared.tokenizer.conv_tokenizer_config.num_tokens,
+                frame_height: y.shared.frame_height,
+                frame_width: y.shared.frame_width,
+            },
+            text_tokenizer: TextTokenizerConfig {
+                tokenizer_name: y.shared.text_tokenizer_config.text_tokenizer_name,
+                text_embed_dim,
+                text_token_size,
+            },
+            kv_cache: KVCacheConfig {
+                max_steps: y.shared.n_seq_timesteps,
+                attention_history_len,
+                n_kv_sink_tokens: y.policy_model.n_kv_sink_tokens,
+                mask_block_size: y.policy_model.mask_block_size,
+            },
+            action_vocab: ActionVocabConfig::default(),
+            n_thinking_tokens: y.policy_model.n_thinking_tokens,
+            n_seq_timesteps: y.shared.n_seq_timesteps,
+        }
+    }
+}
+
 impl PolicyTransformerConfig {
-    /// Load configuration from a YAML file.
+    /// Load configuration from a project YAML file.
     pub fn from_yaml(path: &str) -> Result<Self, anyhow::Error> {
         let contents = std::fs::read_to_string(path)?;
-        let config: Self = serde_yaml::from_str(&contents)?;
-        Ok(config)
+        let project: ProjectYaml = serde_yaml::from_str(&contents)?;
+        Ok(project.into())
     }
 
     /// Number of image tokens per frame

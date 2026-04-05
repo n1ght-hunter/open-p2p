@@ -30,9 +30,9 @@ pub struct RopeConfig {
 #[derive(Clone, Debug)]
 pub struct RotaryPositionalEmbeddings {
     /// Cached cos values, row-major [max_seq_len, half_dim]
-    cos_data: Vec<f32>,
+    pub cos_data: Vec<f32>,
     /// Cached sin values, row-major [max_seq_len, half_dim]
-    sin_data: Vec<f32>,
+    pub sin_data: Vec<f32>,
     /// Head dimension
     pub dim: usize,
     /// Maximum sequence length

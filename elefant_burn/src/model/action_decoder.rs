@@ -22,8 +22,8 @@ pub struct ActionDecoderConfig {
     /// Number of key-value heads
     #[config(default = 8)]
     pub n_kv_head: usize,
-    /// Number of action tokens to generate
-    #[config(default = 8)]
+    /// Number of action token positions (includes start token; Python: get_seq_len() + 1 = 9)
+    #[config(default = 9)]
     pub n_action_tokens: usize,
     /// Input action token dimension
     #[config(default = 2048)]
@@ -58,9 +58,9 @@ impl ActionDecoderConfig {
             device,
         ));
 
-        // Input projection
+        // Input projection (matches Python: nn.Linear has bias=True by default)
         let input_proj = LinearConfig::new(self.input_action_token_dim, self.embed_dim)
-            .with_bias(false)
+            .with_bias(true)
             .init(device);
 
         // Transformer layers (causal)
